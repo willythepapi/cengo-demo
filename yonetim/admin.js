@@ -148,12 +148,12 @@ function restaurantsPage(){
   const tableHtml=meals.length?table(['Ürün','Fiyat','Durum','İşlem'],meals.map(m=>[
    `<div class="menu-name">${photo(m.photo,'thumb')}<div><strong>${e(m.name)}</strong><small>${e(m.description??'')}</small></div></div>`,money(m.price),activeTag(m.active),
    `<div class="actions">${btn('meal-edit','Düzenle',{id:m.id,rid})}${toggle(m.active)?btn('meal-archive','Kaldır',{id:m.id,rid,look:'danger compact'}):''}</div>`])):empty('Menü boş','İlk ürününüzü fiyat, açıklama ve fotoğrafla ekleyin.');
-  return page(current.name,'Fiyatları, ürünleri ve ürün fotoğraflarını ayrı ayrı yönetin.',btn('restaurant-back','Restoranlara dön')+btn('meal-new','Ürün ekle',{rid,look:'primary'}))+
+  return page(current.name,'Fiyatları, ürünleri ve ürün fotoğraflarını ayrı ayrı yönetin.',btn('restaurant-back','Restoranlara dön')+btn('restaurant-cover','Profil fotoğrafını değiştir',{id:rid})+btn('meal-new','Ürün ekle',{rid,look:'primary'}))+
     filterBar('menu','Ürün adı veya açıklaması',[['active','Aktif'],['inactive','Pasif']])+section('Menü ürünleri',tableHtml);
  }
  const rows=state.restaurants;
  return page(isAdmin()?'Restoranlar':'Menüler',isAdmin()?'Restoran bilgilerini, açılış saatlerini ve menüleri yönetin.':'Yetkili olduğunuz restoranların ürünlerini ve fotoğraflarını yönetin.',isAdmin()?btn('restaurant-new','Restoran oluştur',{look:'primary'}):'')+
-  filterBar('restaurants','Restoran, mutfak veya kategori',[['active','Aktif'],['inactive','Pasif']])+(rows.length?'<div class="grid">'+rows.map(r=>`<article class="card">${photo(r.photo,'cover')}<div class="card-body"><div class="card-title"><h2>${e(r.name)}</h2>${activeTag(r.active)}</div><p class="dim">${e(r.tags||r.category)} · ${e(r.open)}–${e(r.close)}</p><p class="dim">${(r.meals||[]).filter(m=>toggle(m.active)).length} aktif ürün</p><div class="actions">${btn('restaurant-menu','Menüyü yönet',{id:r.id,look:'primary compact'})}${isAdmin()?btn('restaurant-edit','Düzenle',{id:r.id}):btn('restaurant-cover','Kapak fotoğrafı',{id:r.id})}</div></div></article>`).join('')+'</div>':empty('Restoran bulunamadı',isAdmin()?'İlk restoranınızı ekledikten sonra menü ve yetki tanımlayabilirsiniz.':'Bu hesaba henüz bir restoran atanmadı. Ana yöneticiyle görüşün.'));
+  filterBar('restaurants','Restoran, mutfak veya kategori',[['active','Aktif'],['inactive','Pasif']])+(rows.length?'<div class="grid">'+rows.map(r=>`<article class="card">${photo(r.photo,'cover')}<div class="card-body"><div class="card-title"><h2>${e(r.name)}</h2>${activeTag(r.active)}</div><p class="dim">${e(r.tags||r.category)} · ${e(r.open)}–${e(r.close)}</p><p class="dim">${(r.meals||[]).filter(m=>toggle(m.active)).length} aktif ürün</p><div class="actions">${btn('restaurant-menu','Menüyü yönet',{id:r.id,look:'primary compact'})}${isAdmin()?btn('restaurant-edit','Düzenle',{id:r.id}):btn('restaurant-cover','Profil fotoğrafını değiştir',{id:r.id})}</div></div></article>`).join('')+'</div>':empty('Restoran bulunamadı',isAdmin()?'İlk restoranınızı ekledikten sonra menü ve yetki tanımlayabilirsiniz.':'Bu hesaba henüz bir restoran atanmadı. Ana yöneticiyle görüşün.'));
 }
 function campaignState(c,now=Date.now()){
  if(!toggle(c.active))return ['inactive','Pasif'];
@@ -241,9 +241,18 @@ function restaurantForm(id){
 }
 function coverForm(id){
  const r=restaurantBy(id);if(!r)return;
- modal('Kapak fotoğrafını değiştir',photoFields(r.photo),async data=>{
+ modal('Restoran profil fotoğrafı','<p class="dim"><strong>'+e(r.name)+'</strong> · Bu fotoğraf müşteri uygulamasındaki restoran kartında görünür.</p>'+photoFields(r.photo)+'<img class="photo-preview" data-new-profile-photo hidden alt="Yeni profil fotoğrafı önizlemesi">',async data=>{
   const photo=await savePhoto(data,id,r.photo);
-  await request('/restaurants/'+enc(id),{method:'PATCH',body:{photo}});
+  if(photo!==(r.photo||''))await request('/restaurants/'+enc(id),{method:'PATCH',body:{photo}});
+ },'Fotoğrafı kaydet');
+ const picker=dialog.querySelector('[name=photoFile]'), preview=dialog.querySelector('[data-new-profile-photo]'), old=dialog.querySelector('.photo-controls .photo-preview');
+ const remove=dialog.querySelector('[name=removePhoto]');
+ let selection=0;
+ picker.addEventListener('change',()=>{
+  const version=++selection,file=picker.files[0];preview.hidden=true;preview.removeAttribute('src');if(old)old.hidden=false;
+  if(!file||!file.size||file.size>2*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return;
+  if(remove)remove.checked=false;
+  const reader=new FileReader();reader.onload=()=>{if(version!==selection||!preview.isConnected)return;preview.src=reader.result;preview.hidden=false;if(old)old.hidden=true};reader.readAsDataURL(file);
  });
 }
 function mealForm(rid,id){

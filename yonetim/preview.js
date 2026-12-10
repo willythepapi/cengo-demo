@@ -42,6 +42,7 @@ window.cengoPreviewFetch=async(path,{method='GET',body}={})=>{
  const u=new URL(path,'https://panel.invalid'), bits=u.pathname.split('/').slice(1).map(decodeURIComponent), [name,id,,mid]=bits, b=body||{}, q=u.searchParams;
  if(name==='session')return result({user:me(),csrf:'preview-only'});
  if(name==='photos'&&method==='POST'){
+  if(role!=='admin'&&(!b.rid||!allow(b.rid)))return fail('Bu restorana erişim yok.',403);
   if(typeof b.data!=='string'||b.data.length>2_800_000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(b.data))return fail('JPG, PNG veya WebP seçin.');
   const p='preview-'+newId();images.set(p,b.data);return result({url:'/photos/'+p},201);
  }
