@@ -43,22 +43,42 @@ async function request(path,{method='GET',body}={}){
  if(data===null&&response.status!==204)throw new Error('Sunucudan beklenen veri alınamadı.');
  return data;
 }
-function reset(){Object.assign(state,{id:null,user:null,csrf:'',rid:'',view:'orders',scope:'live',orderOffset:0,restaurants:[],orders:[],campaigns:[],users:[],report:null,reportFilter:initDates()});if(dialog.open)dialog.close()}
+function reset(){for(const key of Object.keys(filters))delete filters[key];Object.assign(state,{id:null,user:null,csrf:'',rid:'',view:'orders',scope:'live',orderOffset:0,restaurants:[],orders:[],campaigns:[],users:[],report:null,reportFilter:initDates()});if(dialog.open)dialog.close()}
 const roleTitle=()=>isAdmin()?'Ana yönetici':'Restoran yöneticisi';
 function renderLogin(error=''){
  app.innerHTML=`<main class="login" id="content"><section class="panel">${brand}<h1>Panele giriş</h1><p class="muted">Restoranları ve siparişleri yönetin.</p><form id="login" class="form-fields">${errBox}${field('Örnek e-posta',input('email','','type="email" autocomplete="username" required autofocus maxlength="180"'))}${field('Parola',input('password','','type="password" autocomplete="current-password" required maxlength="200"'))}<button class="btn primary">Giriş yap</button></form></section></main>`;
  showErr(app,error);
 }
 const navTitles={orders:'Siparişler',restaurants:'Restoranlar',campaigns:'Kampanyalar',reports:'Raporlar',users:'Yetkiler'};
+const navGroups=[['Operasyon',['orders','restaurants']],['Büyüme',['campaigns','reports']],['Yönetim',['users']]];
+const filters=Object.create(null);
+const filterState=key=>filters[key]??=( {query:'',status:''} );
+const clean=value=>String(value??'').toLocaleLowerCase('tr-TR').normalize('NFD').replace(/\p{M}/gu,'').replace(/ı/g,'i').trim();
 function shell(){
  if(!state.user)return;
- const nav=(isAdmin()?Object.keys(navTitles):['orders','restaurants','reports']).map(k=>`<button type="button" data-nav="${k}"${k===state.view?' aria-current="page"':''}>${svg(k)}${k==='restaurants'&&!isAdmin()?'Menüler':navTitles[k]}</button>`).join('');
+ const allowed=isAdmin()?Object.keys(navTitles):['orders','restaurants','reports'];
+ const nav=navGroups.map(([label,keys])=>{const visible=keys.filter(k=>allowed.includes(k));return visible.length?'<div class="nav-group"><p class="nav-label">'+label+'</p>'+visible.map(k=>'<button type="button" data-nav="'+k+'"'+(k===state.view?' aria-current="page"':'')+'>'+svg(k)+'<span class="nav-text">'+(k==='restaurants'&&!isAdmin()?'Menüler':navTitles[k])+'</span></button>').join('')+'</div>':''}).join('');
  app.innerHTML=`<div class="layout"><aside class="rail">${brand}<div class="nav-wrap"><p class="eyebrow">Çalışma alanı</p><nav class="nav" aria-label="Yönetim">${nav}</nav></div><div class="account"><div class="account-details"><small>${e(roleTitle())}</small><br><strong>${e(state.user.email)}</strong></div>${btn('logout','Çıkış yap')}</div></aside><main class="main" id="content" tabindex="-1"></main></div>`;
+}
+function filterBar(key,placeholder,states=[]){
+ const f=filterState(key);
+ return '<div class="quick-filter" data-filter="'+key+'"><label class="field">Hızlı ara<input class="quick-search" type="search" autocomplete="off" placeholder="'+e(placeholder)+'" value="'+e(f.query)+'"></label>'+(states.length?field('Durum','<select class="quick-status">'+option('','Tüm durumlar',f.status)+states.map(([v,l])=>option(v,l,f.status)).join('')+'</select>'):'')+'<output class="filter-count" aria-live="polite"></output></div>';
+}
+function syncFilter(){
+ const bar=app.querySelector('.quick-filter');if(!bar)return;
+ const k=bar.dataset.filter,f=filterState(k),q=clean(f.query);
+ const host=app.querySelector('#order-list')||app.querySelector('.main');
+ const rows=[...host.querySelectorAll(k==='restaurants'?'.grid .card':'.table tbody tr')];
+ let found=0;
+ for(const row of rows){const tag=row.querySelector('.tag');const match=(!q||clean(row.textContent).includes(q))&&(!f.status||tag?.classList.contains(f.status));row.hidden=!match;if(match)found++}
+ const label=k==='orders-history'?'Bu sayfada ':'';
+ bar.querySelector('output').textContent=label+found+' / '+rows.length+' kayıt';
+ const old=host.querySelector('.filter-empty');if(rows.length&&!found){if(!old){const p=document.createElement('p');p.className='filter-empty';p.textContent='Filtreye uyan kayıt yok. Aramayı veya durum filtresini değiştir.';if(k==='orders-history'||k==='orders-live')host.append(p);else bar.after(p)}}else old?.remove();
 }
 function renderScreen(message=''){
  const main=app.querySelector('.main');if(!main)return;
  if(message){main.innerHTML=page(navTitles[state.view],'')+empty('Veriler yüklenemedi',message,btn('refresh','Tekrar dene'));return}
- main.innerHTML=({orders:ordersPage,restaurants:restaurantsPage,campaigns:campaignsPage,reports:reportsPage,users:usersPage}[state.view]||ordersPage)();
+ main.innerHTML=({orders:ordersPage,restaurants:restaurantsPage,campaigns:campaignsPage,reports:reportsPage,users:usersPage}[state.view]||ordersPage)();syncFilter();
 }
 const restaurantBy=x=>state.restaurants.find(r=>String(r.id)===String(x));
 const getMeal=(rid,mid)=>restaurantBy(rid)?.meals.find(m=>String(m.id)===String(mid));
@@ -89,9 +109,14 @@ function orderPaging(){
  if(state.scope!=='history'||(!state.orderOffset&&state.orders.length<200))return '';
  return '<div class="actions history-paging">'+(state.orderOffset?btn('orders-page','Önceki',{id:String(Math.max(0,state.orderOffset-200))}):'')+'<small>Sayfa '+(state.orderOffset/200+1)+'</small>'+(state.orders.length>=200?btn('orders-page','Sonraki',{id:String(state.orderOffset+200)}):'')+'</div>';
 }
+function queueSummary(){
+ if(state.scope!=='live')return '';
+ const groups=[['Yeni',['pending']],['Hazırlanıyor',['preparing']],['Hazır veya yolda',['ready','on_the_way']]];
+ return '<div id="queue-summary" class="queue-summary">'+groups.map(([label,keys])=>'<div class="queue-metric"><small>'+label+'</small><strong>'+state.orders.filter(o=>keys.includes(o.status)).length+'</strong></div>').join('')+'</div>';
+}
 function ordersPage(){
- return page('Siparişler','Yeni siparişlerden teslimata kadar tüm sipariş akışını yönetin.',btn('refresh','Yenile'))+
- `<div class="filters"><div class="tabset" aria-label="Sipariş görünümü"><button type="button" data-scope="live" aria-pressed="${state.scope==='live'}">Canlı</button><button type="button" data-scope="history" aria-pressed="${state.scope==='history'}">Geçmiş</button></div>${field('Restoran',`<select name="orders-rid" id="orders-rid">${restOptions(state.rid,true)}</select>`)}${state.scope==='live'?'<small><span class="refresh-dot"></span>15 saniyede bir yenilenir</small>':''}</div><div id="order-list">${ordersList()}${orderPaging()}</div>`;
+ return page('Siparişler','Yeni siparişlerden teslimata kadar tüm sipariş akışını yönetin.',btn('refresh','Yenile'))+queueSummary()+
+ `<div class="filters"><div class="tabset" aria-label="Sipariş görünümü"><button type="button" data-scope="live" aria-pressed="${state.scope==='live'}">Canlı</button><button type="button" data-scope="history" aria-pressed="${state.scope==='history'}">Geçmiş</button></div>${field('Restoran',`<select name="orders-rid" id="orders-rid">${restOptions(state.rid,true)}</select>`)}${state.scope==='live'?'<small><span class="refresh-dot"></span>15 saniyede bir yenilenir</small>':''}</div>${filterBar('orders-'+state.scope,'Sipariş no veya restoran',Object.entries(labels).filter(([k])=>state.scope==='history'?['delivered','cancelled'].includes(k):!['delivered','cancelled'].includes(k)))}<div id="order-list">${ordersList()}${orderPaging()}</div>`;
 }
 function restaurantsPage(){
  const rid=state.menuRid;
@@ -102,25 +127,31 @@ function restaurantsPage(){
    `<div class="menu-name">${photo(m.photo,'thumb')}<div><strong>${e(m.name)}</strong><small>${e(m.description??'')}</small></div></div>`,money(m.price),activeTag(m.active),
    `<div class="actions">${btn('meal-edit','Düzenle',{id:m.id,rid})}${toggle(m.active)?btn('meal-archive','Kaldır',{id:m.id,rid,look:'danger compact'}):''}</div>`])):empty('Menü boş','İlk ürününüzü fiyat, açıklama ve fotoğrafla ekleyin.');
   return page(current.name,'Fiyatları, ürünleri ve ürün fotoğraflarını ayrı ayrı yönetin.',btn('restaurant-back','Restoranlara dön')+btn('meal-new','Ürün ekle',{rid,look:'primary'}))+
-    section('Menü ürünleri',tableHtml);
+    filterBar('menu','Ürün adı veya açıklaması',[['active','Aktif'],['inactive','Pasif']])+section('Menü ürünleri',tableHtml);
  }
  const rows=state.restaurants;
  return page(isAdmin()?'Restoranlar':'Menüler',isAdmin()?'Restoran bilgilerini, açılış saatlerini ve menüleri yönetin.':'Yetkili olduğunuz restoranların ürünlerini ve fotoğraflarını yönetin.',isAdmin()?btn('restaurant-new','Restoran oluştur',{look:'primary'}):'')+
-  (rows.length?'<div class="grid">'+rows.map(r=>`<article class="card">${photo(r.photo,'cover')}<div class="card-body"><div class="card-title"><h2>${e(r.name)}</h2>${activeTag(r.active)}</div><p class="dim">${e(r.tags||r.category)} · ${e(r.open)}–${e(r.close)}</p><p class="dim">${(r.meals||[]).filter(m=>toggle(m.active)).length} aktif ürün</p><div class="actions">${btn('restaurant-menu','Menüyü yönet',{id:r.id,look:'primary compact'})}${isAdmin()?btn('restaurant-edit','Düzenle',{id:r.id}):btn('restaurant-cover','Kapak fotoğrafı',{id:r.id})}</div></div></article>`).join('')+'</div>':empty('Restoran bulunamadı',isAdmin()?'İlk restoranınızı ekledikten sonra menü ve yetki tanımlayabilirsiniz.':'Bu hesaba henüz bir restoran atanmadı. Ana yöneticiyle görüşün.'));
+  filterBar('restaurants','Restoran, mutfak veya kategori',[['active','Aktif'],['inactive','Pasif']])+(rows.length?'<div class="grid">'+rows.map(r=>`<article class="card">${photo(r.photo,'cover')}<div class="card-body"><div class="card-title"><h2>${e(r.name)}</h2>${activeTag(r.active)}</div><p class="dim">${e(r.tags||r.category)} · ${e(r.open)}–${e(r.close)}</p><p class="dim">${(r.meals||[]).filter(m=>toggle(m.active)).length} aktif ürün</p><div class="actions">${btn('restaurant-menu','Menüyü yönet',{id:r.id,look:'primary compact'})}${isAdmin()?btn('restaurant-edit','Düzenle',{id:r.id}):btn('restaurant-cover','Kapak fotoğrafı',{id:r.id})}</div></div></article>`).join('')+'</div>':empty('Restoran bulunamadı',isAdmin()?'İlk restoranınızı ekledikten sonra menü ve yetki tanımlayabilirsiniz.':'Bu hesaba henüz bir restoran atanmadı. Ana yöneticiyle görüşün.'));
+}
+function campaignState(c,now=Date.now()){
+ if(!toggle(c.active))return ['inactive','Pasif'];
+ if(c.endAt&&Date.parse(c.endAt)<=now)return ['ended','Süresi doldu'];
+ if(c.startAt&&Date.parse(c.startAt)>now)return ['scheduled','Planlandı'];
+ return ['active','Yayında'];
 }
 function campaignsPage(){
  const rows=state.campaigns;
  return page('Kampanyalar','Kampanyalı fiyat, geçerlilik tarihleri ve görünürlüğü ayarlayın.',btn('campaign-new','Kampanya oluştur',{look:'primary'}))+
- (rows.length?section('Tüm kampanyalar',table(['Kampanya','Restoran ve ürün','Fiyat','Geçerlilik','Durum','İşlem'],rows.map(c=>[
+ filterBar('campaigns','Kampanya, restoran veya ürün',[['active','Yayında'],['scheduled','Planlandı'],['ended','Süresi doldu'],['inactive','Pasif']])+(rows.length?section('Tüm kampanyalar',table(['Kampanya','Restoran ve ürün','Fiyat','Geçerlilik','Durum','İşlem'],rows.map(c=>[
   '<strong>'+e(c.title)+'</strong>',e(restaurantBy(c.rid)?.name??'—')+'<br><small>'+e(getMeal(c.rid,c.mid)?.name??'Kaldırılmış ürün')+'</small>',`<strong>${money(c.now)}</strong><small><s>${money(c.was)}</s></small>`,
-  e(c.startAt?displayTime(c.startAt):'Hemen')+'<br><small>'+e(c.endAt?displayTime(c.endAt):'Bitiş yok')+'</small>',activeTag(c.active),
+  e(c.startAt?displayTime(c.startAt):'Hemen')+'<br><small>'+e(c.endAt?displayTime(c.endAt):'Bitiş yok')+'</small>',statusTag(...campaignState(c)),
   `<div class="actions">${btn('campaign-edit','Düzenle',{id:c.id})}${btn('campaign-remove','Kaldır',{id:c.id,look:'danger compact'})}</div>`
  ]))):empty('Henüz kampanya yok','Bir restoran ve menü ürünü seçerek ilk kampanyanızı oluşturun.'));
 }
 function usersPage(){
  const rows=state.users;
  return page('Restoran yetkileri','Restoran yöneticisi hesabı oluşturun, restoran atayın veya erişimi kaldırın.',btn('user-new','Yönetici oluştur',{look:'primary'}))+
- (rows.length?section('Yönetici hesapları',table(['Hesap','Rol','Restoran erişimi','İşlem'],rows.map(u=>[
+ filterBar('users','E-posta veya restoran')+(rows.length?section('Yönetici hesapları',table(['Hesap','Rol','Restoran erişimi','İşlem'],rows.map(u=>[
   '<strong>'+e(u.email)+'</strong>',e(u.role==='admin'?'Ana yönetici':'Restoran yöneticisi'),
   u.role==='admin'?'Tüm restoranlar':e(u.restaurantIds.map(id=>restaurantBy(id)?.name).filter(Boolean).join(', ')||'Erişim yok'),
   u.role==='admin'?'—':btn('user-edit','Yetkileri düzenle',{id:u.id})
@@ -281,7 +312,15 @@ document.addEventListener('submit',async ev=>{
   state.reportFilter={from,to,group:formVal(data,'group'),rid:formVal(data,'rid')};await showView();
  }
 });
+document.addEventListener('input',ev=>{
+ const t=ev.target;if(!t.matches('.quick-search'))return;filterState(t.closest('.quick-filter').dataset.filter).query=t.value;syncFilter();
+});
+document.addEventListener('keydown',ev=>{
+ if(ev.key!=='/'||ev.altKey||ev.ctrlKey||ev.metaKey||dialog.open||ev.target.closest('input,textarea,select,[contenteditable]'))return;
+ const f=app.querySelector('.quick-search');if(f){ev.preventDefault();f.focus();}
+});
 document.addEventListener('change',ev=>{
+ const t=ev.target;if(t.matches('.quick-status')){filterState(t.closest('.quick-filter').dataset.filter).status=t.value;syncFilter();return;}
  if(ev.target.id==='orders-rid'){state.rid=ev.target.value;state.orderOffset=0;void showView()}
 });
 document.addEventListener('click',async ev=>{
@@ -322,7 +361,7 @@ async function pollOrders(){
  try{
   const fresh=await request('/orders?'+new URLSearchParams({scope:'live',rid}));
   if(state.view==='orders'&&state.scope==='live'&&state.rid===rid&&!dialog.open&&!state.updating&&container.isConnected&&!container.contains(document.activeElement)&&JSON.stringify(fresh)!==JSON.stringify(state.orders)){
-   state.orders=fresh;container.innerHTML=ordersList();
+   state.orders=fresh;container.innerHTML=ordersList();const summary=app.querySelector('#queue-summary');if(summary)summary.outerHTML=queueSummary();syncFilter();
   }
  }catch(error){if(state.user&&state.view==='orders')toast('Canlı siparişler yenilenemedi. Yenile düğmesiyle tekrar deneyin.')}
  finally{state.polling=false}
