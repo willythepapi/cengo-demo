@@ -9,9 +9,9 @@ const places=[
 ];
 const promos=[{id:'smash-offer',rid:'burger',mid:'smash',title:'Smash Menü',was:320,now:269,active:true},{id:'pizza-offer',rid:'pizza',mid:'marg',title:'Margherita Menü',was:300,now:249,active:true}];
 const users=[{id:'demo-burger',email:'kose-burger@example.test',role:'owner',restaurantIds:['burger']},{id:'demo-pizza',email:'tas-firin@example.test',role:'owner',restaurantIds:['pizza']}];
-const orders=[];
+const orders=[], history=new Map();
 const add=(id,r,mid,total,status,days=0)=>{
- const place=places.find(x=>x.id===r), meal=place.meals.find(x=>x.id===mid), at=yesterday(days);
+ const place=places.find(x=>x.id===r), meal=place.meals.find(x=>x.id===mid), at=days?yesterday(days):new Date(Date.now()-(status==='pending'?12:6)*60000).toISOString();
  orders.push({id,rid:r,restaurantName:place.name,status,total,deliveryFee:place.fee,address:'Gölcük · Örnek Mahalle, No: 12',note:'Demo siparişi',createdAt:at,updatedAt:at,deliveredAt:status==='delivered'?at:null,mode:'delivery',payment:'door-cash',lines:[{mid,name:meal.name,quantity:1,unitPrice:total-place.fee,total:total-place.fee,side:'small',extras:[]}]});
 };
 add('CG-1048','burger','smash',298,'pending');
@@ -69,6 +69,10 @@ window.cengoPreviewFetch=async(path,{method='GET',body}={})=>{
   if(method==='PATCH'){Object.assign(x,safe);return result(x)}
  }
  if(name==='orders'){
+  if(id&&method==='GET'&&bits[2]==='audit'){
+   const o=orders.find(z=>z.id===id);if(!o||!allow(o.rid))return fail('Sipariş bulunamadı.',404);
+   return result(history.get(id)||[]);
+  }
   if(method==='GET'){
    const rid=q.get('rid'),history=q.get('scope')==='history';
    return result(orders.filter(o=>allow(o.rid)&&(!rid||o.rid===rid)&&history===['delivered','cancelled'].includes(o.status)).slice(Number(q.get('offset'))||0,(Number(q.get('offset'))||0)+200));
@@ -76,8 +80,10 @@ window.cengoPreviewFetch=async(path,{method='GET',body}={})=>{
   const o=orders.find(z=>z.id===id);if(!o||!allow(o.rid))return fail('Sipariş bulunamadı.',404);
   if(method==='PATCH'){
    if(['delivered','cancelled'].includes(o.status))return fail('Sipariş kapatılmış.',409);
-   if(role!=='admin'&&('address'in b||'note'in b||b.status==='cancelled'))return fail('Yalnız ana yönetici düzenleyebilir.',403);
-   Object.assign(o,b,{updatedAt:new Date().toISOString()});if(b.status==='delivered')o.deliveredAt=o.updatedAt;return result(o);
+   if(b.ifUpdatedAt&&b.ifUpdatedAt!==o.updatedAt)return fail('Sipariş değişti. Güncelleyip tekrar deneyin.',409);
+   if(role!=='admin'&&('address'in b||'note'in b))return fail('Yalnız ana yönetici düzenleyebilir.',403);
+   const at=new Date().toISOString();const value=Object.fromEntries(['status','address','note','cancelReason'].filter(k=>Object.hasOwn(b,k)&&o[k]!==b[k]).map(k=>[k,b[k]]));if(b.status==='delivered')value.deliveredAt=at;
+   const changes=Object.fromEntries(Object.keys(value).map(k=>[k,{from:o[k],to:value[k]}]));if(Object.keys(changes).length){const entries=history.get(id)||[];entries.push({orderId:id,at,actorRole:role==='admin'?'admin':'restaurant',changes});history.set(id,entries);Object.assign(o,value,{updatedAt:at})}return result(o);
   }
   if(method==='GET')return result([]);
  }
